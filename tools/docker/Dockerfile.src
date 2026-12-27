@@ -43,6 +43,8 @@ ARG BUILD_INKLING=1
 # Ling-3.2-Air (strata-ling32): off until it is released; it is built for the architectures of CUDA_ARCHITECTURES that are 75 or newer (Turing runs the SIMT kernels; the tensor-core paths are sm_80+)
 ARG BUILD_LING32=0
 ARG BUILD_NEMOCHONK=1
+ARG BUILD_Q4_LITE=1
+ARG BUILD_GLIMMER=1
 ARG ENGINE_VERSION=
 RUN python3 -m venv /venv && /venv/bin/pip install --no-cache-dir -r terminal/requirements.txt -r terminal/requirements-build.txt
 # ggml comes from the vendored engine/third_party/strata-ggml; strata-vision is Strata's own reader (terminal/tools/vision/own): nothing is downloaded
@@ -54,9 +56,10 @@ RUN set -e; \
     ink=OFF; [ "$BUILD_INKLING" = "1" ] && ink=ON || true; \
     ling=OFF; lingarch=""; if [ "$BUILD_LING32" = "1" ]; then ling=ON; for a in $(echo "$CUDA_ARCHITECTURES" | tr ';,' '  '); do if [ "$a" -ge 75 ]; then lingarch="$lingarch;${a}-real"; fi; done; lingarch="${lingarch#;};$last-virtual"; fi; \
     nemo=OFF; [ "$BUILD_NEMOCHONK" = "1" ] && nemo=ON || true; \
+    glimmer=OFF; [ "$BUILD_GLIMMER" = "1" ] && glimmer=ON || true; \
     /venv/bin/cmake -G Ninja -S engine -B build -DCMAKE_BUILD_TYPE=Release -DSTRATA_ENABLE_CUDA=ON -DSTRATA_BUILD_TESTS=OFF \
         -DSTRATA_EXPERIMENTAL_SM60=$sm60 -DSTRATA_BUILD_HY4=$hy4 -DSTRATA_BUILD_INKLING=$ink -DSTRATA_BUILD_LING32=$ling -DLING32_CUDA=$ling "-DLING32_CUDA_ARCH=${lingarch:-86}" \
-        -DSTRATA_BUILD_NEMOCHONK=$nemo \
+        -DSTRATA_BUILD_NEMOCHONK=$nemo -DSTRATA_BUILD_GLIMMER=$glimmer \
         -DSTRATA_NATIVE_EXPERTS=ON -DSTRATA_PORTABLE=ON -DSTRATA_Q6K_EXPERTS=ON -DSTRATA_BUILD_HY4_FLASH=ON \
         -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_INSTALL_RPATH='$ORIGIN' \
         "-DCMAKE_CUDA_ARCHITECTURES=${real};${last}-virtual"; \
@@ -65,7 +68,16 @@ RUN set -e; \
     [ "$BUILD_INKLING" = "1" ] && targets="$targets strata-inkling" || true; \
     [ "$BUILD_LING32" = "1" ] && targets="$targets strata-ling32" || true; \
     [ "$BUILD_NEMOCHONK" = "1" ] && targets="$targets strata-nemochonk" || true; \
+    [ "$BUILD_GLIMMER" = "1" ] && targets="$targets strata-glimmer" || true; \
     /venv/bin/cmake --build build --target $targets -j "$(nproc)"; \
+    if [ "$BUILD_Q4_LITE" = "1" ]; then \
+      /venv/bin/cmake -G Ninja -S engine -B build-q4-lite -DCMAKE_BUILD_TYPE=Release -DSTRATA_ENABLE_CUDA=ON -DSTRATA_BUILD_TESTS=OFF \
+          -DSTRATA_GEOMETRY=q4_lite -DSTRATA_EXPERIMENTAL_SM60=$sm60 \
+          -DSTRATA_NATIVE_EXPERTS=ON -DSTRATA_PORTABLE=ON -DSTRATA_Q6K_EXPERTS=ON \
+          -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_INSTALL_RPATH='$ORIGIN' \
+          "-DCMAKE_CUDA_ARCHITECTURES=${real};${last}-virtual"; \
+      /venv/bin/cmake --build build-q4-lite --target strata -j "$(nproc)"; \
+    fi; \
     if [ "$BUILD_VISION" = "1" ]; then \
       /venv/bin/cmake -G Ninja -S terminal/tools/vision -B build-vision -DCMAKE_BUILD_TYPE=Release \
           -DSTRATA_VISION_CUDA=ON -DSTRATA_PORTABLE=ON "-DCMAKE_CUDA_ARCHITECTURES=${real};${last}-virtual"; \
@@ -133,6 +145,30 @@ RUN set -e; \
       python3 tools/packaging/collect_libs.py --binary "$nemo_bin" --search /usr/local/cuda/lib64 --out /stage-nemochonk; \
       python3 tools/packaging/package_engine.py --src /stage-nemochonk --backend cuda --shape nemochonk --entrypoint strata-nemochonk --version "$ver" --out /shapes/nemochonk/engine $archs --arch "compute_$last" \
           --min-driver nvidia=$mindriver --variant cuda$cudamajor --platform linux-x86_64 --build-id "docker-source-${ver}-cuda${cudafull}" --include 'licenses/*'; \
+    fi; \
+    if [ "$BUILD_Q4_LITE" = "1" ]; then \
+      [ -f build-q4-lite/strata ] || { echo "BUILD_Q4_LITE=1 but build-q4-lite/strata was not built"; exit 1; }; \
+      mkdir -p /stage-q4-lite /shapes/q4_lite/engine; \
+      cp build-q4-lite/strata /stage-q4-lite/strata; \
+      [ -f build-q4-lite/libstrata_kq.so ] && cp build-q4-lite/libstrata_kq.so /stage-q4-lite/ || true; \
+      [ -f build-vision/bin/strata-vision ] && cp build-vision/bin/strata-vision /stage-q4-lite/ || true; \
+      cp /stage/BUILD.json /stage-q4-lite/BUILD.json; \
+      python3 tools/packaging/collect_libs.py --binary build-q4-lite/strata --search /usr/local/cuda/lib64 --out /stage-q4-lite --also 'libcublasLt.so*'; \
+      python3 tools/packaging/package_engine.py --src /stage-q4-lite --backend cuda --shape q4_lite --version "$ver" --out /shapes/q4_lite/engine $archs --arch "compute_$last" \
+          --min-driver nvidia=$mindriver --variant cuda$cudamajor --platform linux-x86_64 --build-id "docker-source-${ver}-cuda${cudafull}" --include SYSTEM-LIBS.txt --include 'libstrata_kq*' \
+          --include strata-vision --include 'licenses/*'; \
+    fi; \
+    if [ "$BUILD_GLIMMER" = "1" ]; then \
+      glimmer_bin=""; \
+      if [ -f build/glimmer/strata-glimmer ]; then glimmer_bin=build/glimmer/strata-glimmer; elif [ -f build/src/glimmer/strata-glimmer ]; then glimmer_bin=build/src/glimmer/strata-glimmer; elif [ -f build/strata-glimmer ]; then glimmer_bin=build/strata-glimmer; fi; \
+      [ -n "$glimmer_bin" ] || { echo "BUILD_GLIMMER=1 but strata-glimmer was not built"; exit 1; }; \
+      mkdir -p /stage-glimmer /shapes/glimmer/engine /stage-glimmer/licenses; \
+      cp "$glimmer_bin" /stage-glimmer/strata-glimmer; \
+      cp /stage/BUILD.json /stage-glimmer/BUILD.json; \
+      [ -f tools/packaging/glimmer/NOTICE-glimmer.txt ] && cp tools/packaging/glimmer/NOTICE-glimmer.txt /stage-glimmer/licenses/ || true; \
+      python3 tools/packaging/collect_libs.py --binary "$glimmer_bin" --search /usr/local/cuda/lib64 --out /stage-glimmer --also 'libcublasLt.so*'; \
+      python3 tools/packaging/package_engine.py --src /stage-glimmer --backend cuda --shape glimmer --entrypoint strata-glimmer --version "$ver" --out /shapes/glimmer/engine $archs --arch "compute_$last" \
+          --min-driver nvidia=$mindriver --variant cuda$cudamajor --platform linux-x86_64 --build-id "docker-source-${ver}-cuda${cudafull}" --include SYSTEM-LIBS.txt --include 'licenses/*'; \
     fi; \
     for d in /engine/*/ /shapes/*/engine/*/; do \
       [ -d "$d" ] || continue; \
