@@ -1,9 +1,9 @@
 name: Sync upstream
 
-on:
+"on":
   schedule:
     - cron: '17 5 * * *'
-  workflow_dispatch:
+  workflow_dispatch: {}
 
 permissions:
   contents: write
