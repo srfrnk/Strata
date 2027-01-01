@@ -67,7 +67,7 @@ RUN set -e; \
     [ "$BUILD_HY4" = "1" ] && targets="$targets strata-hy4" || true; \
     [ "$BUILD_INKLING" = "1" ] && targets="$targets strata-inkling" || true; \
     [ "$BUILD_LING32" = "1" ] && targets="$targets strata-ling32" || true; \
-    [ "$BUILD_NEMOCHONK" = "1" ] && targets="$targets strata-nemochonk" || true; \
+    [ "$BUILD_NEMOCHONK" = "1" ] && targets="$targets ncx" || true; \
     [ "$BUILD_GLIMMER" = "1" ] && targets="$targets strata-glimmer" || true; \
     /venv/bin/cmake --build build --target $targets -j "$(nproc)"; \
     if [ "$BUILD_Q4_LITE" = "1" ]; then \
@@ -136,8 +136,8 @@ RUN set -e; \
     fi; \
     if [ "$BUILD_NEMOCHONK" = "1" ]; then \
       nemo_bin=""; \
-      if [ -f build/nemochonk/strata-nemochonk ]; then nemo_bin=build/nemochonk/strata-nemochonk; elif [ -f build/src/nemochonk/strata-nemochonk ]; then nemo_bin=build/src/nemochonk/strata-nemochonk; elif [ -f build/strata-nemochonk ]; then nemo_bin=build/strata-nemochonk; fi; \
-      [ -n "$nemo_bin" ] || { echo "BUILD_NEMOCHONK=1 but strata-nemochonk was not built"; exit 1; }; \
+      if [ -f build/nemochonk/ncx ]; then nemo_bin=build/nemochonk/ncx; elif [ -f build/src/nemochonk/ncx ]; then nemo_bin=build/src/nemochonk/ncx; elif [ -f build/ncx ]; then nemo_bin=build/ncx; fi; \
+      [ -n "$nemo_bin" ] || { echo "BUILD_NEMOCHONK=1 but ncx was not built"; exit 1; }; \
       mkdir -p /stage-nemochonk /shapes/nemochonk/engine /stage-nemochonk/licenses; \
       cp "$nemo_bin" /stage-nemochonk/strata-nemochonk; \
       cp /stage/BUILD.json /stage-nemochonk/BUILD.json; \
