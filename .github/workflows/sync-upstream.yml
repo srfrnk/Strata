@@ -22,4 +22,5 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPOSITORY: ${{ github.repository }}
-        run: gh api --method POST -H "Accept: application/vnd.github+json" "/repos/${REPOSITORY}/merge-upstream" -f branch=main
+        run: |
+          gh api --method POST -H "Accept: application/vnd.github+json" "/repos/${REPOSITORY}/merge-upstream" -f branch=main
