@@ -1091,6 +1091,30 @@ static int run_serve_ncx(Engine& e, int tmax, bool prefix_cache, int max_ckpts, 
             ++park_evictions;
         }
         if (!g_park_arena.fits(kv_need)) return;
+        // Runtime host-RAM guard: avoid synchronous swap/reclaim stalls when host MemAvailable is tight.
+        constexpr double PARK_HEADROOM_BYTES = 2.0 * 1073741824.0;
+        const double need_with_headroom = (double)need + PARK_HEADROOM_BYTES;
+        double avail_b = ncx_host_avail_bytes();
+        if (avail_b > 0.0 && avail_b < need_with_headroom) {
+            while (!parked.empty() && avail_b < need_with_headroom) {
+                size_t victim = parked.size();
+                for (size_t i = 0; i < parked.size(); ++i) {
+                    const uint64_t pid = parked[i]->id;
+                    if (pid == protect_id || pid == active_restore_id) continue;
+                    if (victim == parked.size() || parked[i]->used < parked[victim]->used) victim = i;
+                }
+                if (victim == parked.size()) break;
+                parked_bytes -= parked[victim]->total_bytes();
+                parked.erase(parked.begin() + (long)victim);
+                ++park_evictions;
+                avail_b = ncx_host_avail_bytes();
+            }
+            if (avail_b < need_with_headroom) {
+                std::fprintf(stderr, "[ncx] conv-cache: skipped park of %d tokens (slot %d, need %.1f MiB, avail %.1f MiB < floor %.1f MiB)\n",
+                             len_i, slot, need / 1048576.0, avail_b / 1048576.0, need_with_headroom / 1048576.0);
+                return;
+            }
+        }
         const double tp0 = now_s();
         std::shared_ptr<NcxParkedConv> p = std::make_shared<NcxParkedConv>();
         if (!ncx_park_save(e, *p, toks, cur_imgs, slot_cks, consume_cks, len_i, slot, g_park_arena.on() ? nullptr : &park_staging)) return;
